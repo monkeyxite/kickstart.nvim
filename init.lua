@@ -1376,11 +1376,15 @@ require('lazy').setup({
   },
   --mail
   {
-    dir = '~/codebase/tools/nvim-mail',
+    -- On dev machines (Mac + WSL where ~/codebase/tools/nvim-mail exists)
+    -- Lazy uses the local checkout because of `dev = true` + top-level
+    -- `dev.path = ~/codebase/tools`. On any other machine, Lazy clones
+    -- from monkeyxite/nvim-mail on GitHub (dev.fallback = true).
+    'monkeyxite/nvim-mail',
+    dev = true,
     ft = 'mail',
     init = function()
-      -- Add lua path early so blink.cmp can require('nvim-mail.contacts') before ft=mail triggers
-      vim.opt.rtp:prepend(vim.fn.expand '~/codebase/tools/nvim-mail')
+      -- Lazy manages runtimepath for dev plugins; no manual rtp:prepend needed.
       vim.filetype.add {
         extension = { eml = 'mail' },
         pattern = {
@@ -2444,6 +2448,16 @@ require('lazy').setup({
   -- In normal mode type `<space>sh` then write `lazy.nvim-plugin`
   -- you can continue same window with `<space>sr` which resumes last telescope search
 }, {
+  -- `dev.path` tells Lazy where to look for local checkouts of plugins
+  -- marked `dev = true`. Machines with the local clone (e.g. Mac + WSL
+  -- where you're actively hacking on nvim-mail) get live edits; fresh
+  -- machines fall back to cloning from GitHub via the plugin's `url` /
+  -- shorthand. Keep sub-dirs to nvim-mail only via `patterns` if desired;
+  -- default matches by plugin name.
+  dev = {
+    path = vim.fn.expand '~/codebase/tools',
+    fallback = true, -- fall back to registry clone if local path missing
+  },
   ui = {
     -- If you are using a Nerd Font: set icons to an empty table which will use the
     -- default lazy.nvim defined Nerd Font icons, otherwise define a unicode icons table
