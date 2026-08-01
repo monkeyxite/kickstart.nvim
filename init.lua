@@ -7,6 +7,12 @@ vim.g.maplocalleader = ','
 -- Disable panache LSP auto-start (false-positive diagnostics on Obsidian links; used only as conform formatter)
 vim.lsp.enable('panache', false)
 
+-- Python provider (needed by molten-nvim). Dedicated uv venv at ~/.local/nvim-venv
+-- with pynvim + jupyter_client + ipykernel + pnglatex + plotly + kaleido + pyperclip.
+-- (cairosvg is skipped — libcairo not on macOS dyld path; PNG plot output via kaleido still works.)
+-- Refresh deps: `uv pip install --python ~/.local/nvim-venv/bin/python -U pynvim jupyter_client ipykernel pnglatex plotly kaleido pyperclip`
+vim.g.python3_host_prog = vim.fn.expand '~/.local/nvim-venv/bin/python3'
+
 -- Set to true if you have a Nerd Font installed and selected in the terminal
 vim.g.have_nerd_font = true
 
@@ -138,7 +144,7 @@ vim.keymap.set('n', '<leader>bcp', ':BufferLinePickClose<CR>', { noremap = true,
 vim.keymap.set('n', '<leader>bco', ':BufferLineCloseOthers<CR>', { noremap = true, desc = '[C]lose [O]thers' })
 
 --dashboard
-vim.keymap.set('n', '<leader>;', ':lua MiniStarter.open()<CR>', { noremap = true, desc = '[;] Dashboard' })
+vim.keymap.set('n', '<leader>;', function() Snacks.dashboard() end, { noremap = true, desc = '[;] Dashboard' })
 
 --code
 vim.keymap.set('n', '<leader>cz', ':lua Snacks.zen()<CR>', { noremap = true, desc = '[Z]en mode' })
@@ -440,6 +446,8 @@ require('lazy').setup({
       pcall(require('telescope').load_extension, 'ui-select')
       pcall(require('telescope').load_extension, 'nvim_mail')
       vim.keymap.set('n', '<leader>sm', function() require('telescope').extensions.nvim_mail.search() end, { desc = '[S]earch [M]ail' })
+      vim.keymap.set('n', '<leader>sc', function() require('telescope').extensions.nvim_mail.calendar() end, { desc = '[S]earch [C]alendar' })
+      vim.keymap.set('n', '<leader>sC', function() require('telescope').extensions.nvim_mail.contacts() end, { desc = '[S]earch [C]ontacts' })
       -- pcall(require('telescope').load_extension, 'projects')
 
       -- See `:help telescope.builtin`
@@ -701,20 +709,8 @@ require('lazy').setup({
       local servers = {
         -- clangd = {},
         -- gopls = {},
-        pyright = {
-          settings = {
-            python = {
-              analysis = {
-                autoSearchPaths = true,
-                useLibraryCodeForTypes = true,
-                diagnosticMode = 'workspace',
-              },
-            },
-          },
-          capabilities = {
-            workspace = { didChangeWatchedFiles = { dynamicRegistration = false } },
-          },
-        },
+        -- pyright = { ... } — replaced by `ty` (Astral, Rust) set up below outside Mason.
+        --   Kept commented for easy revert; if reactivating, also remove the ty block.
         ruff = {},
         -- rust_analyzer = {},
         -- ... etc. See `:help lspconfig-all` for a list of all the pre-configured LSPs
@@ -746,12 +742,33 @@ require('lazy').setup({
         },
         -- panache: used only as conform formatter, not as LSP (false-positive diagnostics on Obsidian links)
         harper_ls = {
-          filetypes = { 'markdown', 'quarto', 'mail', 'text', 'tex', 'latex' },
+          -- Prose filetypes: harper checks all text.
+          -- Code filetypes: harper checks only comments + string literals (via treesitter).
+          -- Add / remove language filetypes below to taste. Words like `nvim`, `pyright`,
+          -- API acronyms etc. that trip spellcheck can be added to userDictPath.
+          filetypes = {
+            -- prose
+            'markdown', 'quarto', 'mail', 'text', 'tex', 'latex',
+            -- code (comments + strings only)
+            'lua', 'python', 'rust', 'javascript', 'typescript', 'tsx',
+            'go', 'c', 'cpp', 'sh', 'bash',
+          },
           settings = {
             ['harper-ls'] = {
+              linters = {
+                SpellCheck = true,
+                RepeatedWords = true,
+                AnA = true,
+                SentenceCapitalization = false,
+                LongSentences = false,
+                UnclosedQuotes = true,
+                CorrectNumberSuffix = true,
+                WrongQuotes = false,
+              },
               markdown = {
                 IgnoreLinkTitle = true,
               },
+              userDictPath = vim.fn.expand '~/.config/harper-ls/dictionary.txt',
             },
           },
         },
@@ -795,6 +812,19 @@ require('lazy').setup({
           end,
         },
       }
+
+      -- External LSP servers (installed outside Mason — kept current via `uv tool upgrade`).
+      --   ty: Astral's Rust-based Python type checker + LSP. Replaces pyright.
+      --   Install: `uv tool install ty`. Update: `uv tool upgrade ty` (or `uv tool upgrade --all`).
+      if vim.fn.executable 'ty' == 1 then
+        vim.lsp.config('ty', {
+          cmd = { 'ty', 'server' },
+          filetypes = { 'python' },
+          root_markers = { 'pyproject.toml', 'ty.toml', 'setup.py', 'setup.cfg', '.git' },
+          capabilities = capabilities,
+        })
+        vim.lsp.enable 'ty'
+      end
     end,
   },
 
@@ -837,29 +867,29 @@ require('lazy').setup({
         -- javascript = { , "prettier", stop_after_first = true },
       },
       formatters = {
-          panache = {
-            command = 'panache',
-            args = { 'format', '--stdin-filename', '$FILENAME', '-' },
-            stdin = true,
-          },
-          ['markdownlint-cli2'] = {
-            args = { '--config', vim.fn.expand '$HOME/.markdownlint-cli2.yaml', '--fix', '$FILENAME' },
-          },
-          injected = {
-            options = {
-              ignore_errors = false,
-              lang_to_ext = {
-                markdown = 'md',
-                python = 'py',
-                r = 'r',
-                rust = 'rs',
-                lua = 'lua',
-              },
+        panache = {
+          command = 'panache',
+          args = { 'format', '--stdin-filename', '$FILENAME', '-' },
+          stdin = true,
+        },
+        ['markdownlint-cli2'] = {
+          args = { '--config', vim.fn.expand '$HOME/.markdownlint-cli2.yaml', '--fix', '$FILENAME' },
+        },
+        injected = {
+          options = {
+            ignore_errors = false,
+            lang_to_ext = {
+              markdown = 'md',
+              python = 'py',
+              r = 'r',
+              rust = 'rs',
+              lua = 'lua',
             },
           },
         },
       },
     },
+  },
 
   { -- Autocompletion
     'saghen/blink.cmp',
@@ -922,6 +952,7 @@ require('lazy').setup({
         per_filetype = {
           codecompanion = { 'codecompanion', 'path' },
           mail = { 'mail_contacts', 'snippets', 'buffer', 'spell', 'path' },
+          typr = { enabled = false },
         },
         providers = {
           lazydev = { module = 'lazydev.integrations.blink', score_offset = 100 },
@@ -1169,79 +1200,6 @@ require('lazy').setup({
       require('mini.diff').setup()
       -- autopairs
       require('mini.pairs').setup()
-      --startify
-      local stats = require('lazy').stats()
-      local starter = require 'mini.starter'
-      starter.setup {
-        items = {
-          starter.sections.sessions(10, true),
-          starter.sections.recent_files(10, false, true),
-          {
-            { name = 'Lazy', action = 'Lazy', section = '󰏗 Updaters' },
-            { name = 'Mason', action = 'Mason', section = '󰏗 Updaters' },
-          },
-          {
-            { name = 'Edit new', action = 'enew', section = '󰌧 Actions' },
-            { name = 'Find file', action = 'Telescope find_files', section = '󰌧 Actions' },
-            { name = 'Quit', action = 'qall', section = '󰌧 Actions' },
-          },
-        },
-        content_hooks = {
-          starter.gen_hook.adding_bullet '  ',
-          starter.gen_hook.aligning('center', 'center'),
-        },
-        header = function()
-          local banner = [[
-       .-"-.            .-"-.            .-"-.           .-"-.
-     _/_-.-_\_        _/.-.-.\_        _/.-.-.\_       _/.-.-.\_
-    / __} {__ \      /|( o o )|\      ( ( o o ) )     ( ( o o ) )
-   / //  "  \\ \    | //  "  \\ |      |/  "  \|       |/  "  \|
-  / / \'---'/ \ \  / / \'---'/ \ \      \'/^\'/         \ '~' /
-  \ \_/`"""`\_/ /  \ \_/`"""`\_/ /      /`\ /`\         /`"""`\
-   \           /    \           /      /  /|\  \       /       \
-
--={ see no evil }={ hear no evil }={ speak no evil }={ have more fun }=-
-           ]]
-          --           local banner = [[
-          -- ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⣤⣤⣴⣶⣶⣶⣶⣶⣶⣶⣶⣶⣦⣤⣤⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
-          -- ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣠⣴⣶⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣮⣉⠙⠳⢶⣤⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
-          -- ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣠⣴⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣄⠀⠀⠉⠻⢶⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
-          -- ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣴⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣄⠀⠀⠀⠈⠛⢷⣤⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
-          -- ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣠⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣆⠀⠀⠀⠀⠀⠙⠻⣦⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀
-          -- ⠀⠀⠀⠀⠀⠀⠀⠀⢠⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣇⠀⠀⠀⠀⠀⠀⠈⠻⣦⣀⠀⠀⠀⠀⠀⠀⠀
-          -- ⠀⠀⠀⠀⠀⠀⢀⣴⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⠛⠉⠙⠻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡀⠀⠀⠀⠀⠀⠀⠀⠘⢿⣆⠀⠀⠀⠀⠀⠀
-          -- ⠀⠀⠀⠀⠀⣠⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠁⠀⠀⠀⠀⠀⠈⢻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠻⣧⠀⠀⠀⠀⠀
-          -- ⠀⠀⠀⠀⣰⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇⠀⠀⠀⠀⠀⠀⠀⢀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠹⣿⠀⠀⠀⠀
-          -- ⠀⠀⠀⣰⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⡄⠀⠀⠀⠀⠀⢀⣼⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡏⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢹⣷⡀⠀⠀
-          -- ⠀⠀⢠⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣤⣤⣤⣴⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⣧⠀⠀
-          -- ⠀⢀⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡏⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢹⡇⠀
-          -- ⠀⣸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠏⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⢿⠀
-          -- ⠀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠋⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡆
-          -- ⢰⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠛⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡇
-          -- ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠛⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡇
-          -- ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠿⠿⠟⠛⠛⠛⠛⠉⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡇
-          -- ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⠛⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡇
-          -- ⠸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠛⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡇
-          -- ⠀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠟⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⠇
-          -- ⠀⢻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣼⠀
-          -- ⠀⠘⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠃⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣸⡇⠀
-          -- ⠀⠀⠸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣠⣤⣤⣄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⡟⠀⠀
-          -- ⠀⠀⠀⠻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣼⣿⣿⣿⣿⣿⣷⡄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⡿⠁⠀⠀
-          -- ⠀⠀⠀⠀⠹⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⣿⣿⣿⣿⣿⣿⣿⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⡿⠁⠀⠀⠀
-          -- ⠀⠀⠀⠀⠀⠙⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⢿⣿⣿⣿⣿⣿⣿⡟⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣰⠟⠁⠀⠀⠀⠀
-          -- ⠀⠀⠀⠀⠀⠀⠈⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠛⠿⠿⠿⠟⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣶⠏⠀⠀⠀⠀⠀⠀
-          -- ⠀⠀⠀⠀⠀⠀⠀⠀⠙⢿⣿⣿⣿⣿⣿⣿⣿⣷⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣴⠟⠁⠀⠀⠀⠀⠀⠀⠀
-          -- ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠻⢿⣿⣿⣿⣿⣿⣿⣧⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣴⠟⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀
-          -- ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⠿⣿⣿⣿⣿⣿⣷⡄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣠⡶⠛⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
-          -- ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠙⠿⣿⣿⣿⣿⣦⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣠⡶⠟⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
-          -- ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⠛⠿⣿⣿⣷⣄⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣀⣤⠴⠟⠛⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
-          -- ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⡀⡉⣛⡛⠻⠶⠦⠤⠤⠤⠤⠤⠤⠤⠤⠶⠖⠛⠛⠋⣁⠀⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
-          --           ]]
-          return banner
-        end,
-        footer = 'loaded ' .. stats.count .. ' plugins ',
-      }
-      ---------------------------------------------------------------------
       -- mini.sessions ----------------------------------------------------
       -- TODO fix keymapping
       ---------------------------------------------------------------------
@@ -1268,7 +1226,7 @@ require('lazy').setup({
     build = ':TSUpdate',
     -- [[ Configure Treesitter ]] See `:help nvim-treesitter`
     opts = {
-      ensure_installed = { 'bash', 'c', 'diff', 'html', 'lua', 'luadoc', 'markdown', 'markdown_inline', 'query', 'vim', 'vimdoc', 'yaml' },
+      ensure_installed = { 'bash', 'c', 'diff', 'html', 'latex', 'lua', 'luadoc', 'markdown', 'markdown_inline', 'query', 'vim', 'vimdoc', 'yaml' },
       -- Autoinstall languages that are not installed
       auto_install = true,
       highlight = {
@@ -1419,6 +1377,24 @@ require('lazy').setup({
   --mail
   {
     dir = '~/codebase/tools/nvim-mail',
+    ft = 'mail',
+    init = function()
+      -- Add lua path early so blink.cmp can require('nvim-mail.contacts') before ft=mail triggers
+      vim.opt.rtp:prepend(vim.fn.expand '~/codebase/tools/nvim-mail')
+      vim.filetype.add {
+        extension = { eml = 'mail' },
+        pattern = {
+          ['/tmp/neomutt%-.*'] = 'mail',
+          ['/tmp/mutt%-.*'] = 'mail',
+        },
+      }
+    end,
+    config = function(_, opts)
+      -- Merge opts into config; FileType autocmd in setup() handles per-buffer activation
+      local m = require 'nvim-mail'
+      m.config = vim.tbl_deep_extend('force', m.config, opts)
+      m._configured = true
+    end,
     opts = {
       from_list = {
         'Jonny Hou <jonny.hou@ericsson.com>',
@@ -1431,17 +1407,28 @@ require('lazy').setup({
         ['monkeyxite'] = '-e "source ~/.config/mutt/accounts/1-monkeyxite@gmail.com.muttrc"',
         ['gmail'] = '-e "source ~/.config/mutt/accounts/1-monkeyxite@gmail.com.muttrc"',
       },
+      snippets = {
+        name = 'Jonny',
+        domains = {
+          ['ericsson%.com'] = 'work',
+          ['gmail%.com'] = 'personal',
+          ['monkeyxite%.com'] = 'personal',
+        },
+      },
       contacts = {
         from_map = { ['ericsson'] = 'work', ['gmail'] = 'personal', ['monkeyxite'] = 'personal' },
+        work_domain = 'ericsson.com',
         notmuch = true,
         accounts = {
           work = {
-            cmd = 'khard', args = { 'email', '-p', '--remove-first-line', '-A', 'work' },
+            cmd = 'khard',
+            args = { 'email', '-p', '--remove-first-line', '-A', 'work' },
             notmuch_path = 'work',
             from = 'Jonny Hou <jonny.hou@ericsson.com>',
           },
           personal = {
-            cmd = 'khard', args = { 'email', '-p', '--remove-first-line', '-A', 'personal' },
+            cmd = 'khard',
+            args = { 'email', '-p', '--remove-first-line', '-A', 'personal' },
             notmuch_path = 'monkeyxite@gmail.com',
             from = 'Jonny Hou <monkeyxite@gmail.com>',
           },
@@ -1555,10 +1542,9 @@ require('lazy').setup({
       code = {
         language_name = true,
         language_icon = true,
-        language_map = {
-          dataviewjs = 'javascript',
-          dataview = 'sql',
-        },
+        -- NOTE: `language_map` was removed upstream (dataviewjs→javascript etc.).
+        -- If dataview highlighting matters again, do it via treesitter injection in
+        -- `after/ftplugin/markdown.lua` instead of a render-markdown option.
       },
       latex = {
         enabled = false,
@@ -1568,7 +1554,192 @@ require('lazy').setup({
   },
   {
     'folke/snacks.nvim',
+    lazy = false,
+    priority = 1000,
     opts = {
+      dashboard = {
+        enabled = true,
+        width = 72,
+        pane_gap = 12,
+        preset = {
+          -- Use telescope as the picker backend
+          pick = function(cmd, opts)
+            local map = { files = 'find_files', live_grep = 'live_grep', oldfiles = 'oldfiles' }
+            require('telescope.builtin')[map[cmd] or cmd](opts or {})
+          end,
+          -- Reuse the existing monkey ASCII banner from mini.starter
+          header = [[
+      .-"-.            .-"-.            .-"-.           .-"-.
+    _/_-.-_\_        _/.-.-.\_        _/.-.-.\_       _/.-.-.\_
+    / __} {__ \      /|( o o )|\      ( ( o o ) )     ( ( o o ) )
+  / //  "  \\ \    | //  "  \\ |      |/  "  \|       |/  "  \|
+/ / \'---'/ \ \  / / \'---'/ \ \      \'/^\'/         \ '~' /
+\ \_/`"""`\_/ /  \ \_/`"""`\_/ /      /`\ /`\         /`"""`\
+  \           /    \           /      /  /|\  \       /       \
+
+     see no           hear no         speak no        have fun
+    evil             evil             evil             :)
+]],
+          keys = {
+            { icon = ' ', key = 'f', desc = 'Find File', action = ":lua Snacks.dashboard.pick('files')" },
+            { icon = ' ', key = 'g', desc = 'Live Grep', action = ":lua Snacks.dashboard.pick('live_grep')" },
+            { icon = ' ', key = 'r', desc = 'Recent Files', action = ":lua Snacks.dashboard.pick('oldfiles')" },
+            {
+              icon = ' ',
+              key = 'n',
+              desc = 'New File',
+              action = function()
+                vim.ui.input({ prompt = 'New file: ', completion = 'file' }, function(name)
+                  if name and name ~= '' then
+                    vim.cmd('edit ' .. vim.fn.fnameescape(name))
+                  elseif name == '' then
+                    vim.cmd 'enew'
+                  end
+                end)
+              end,
+            },
+            { icon = ' ', key = 'd', desc = 'Daily Note', action = ':Obsidian today' },
+            { icon = ' ', key = 's', desc = 'Restore Session', section = 'session' },
+            { icon = ' ', key = 'm', desc = 'Mason', action = ':Mason' },
+            { icon = ' ', key = 'L', desc = 'Lazy', action = ':Lazy', enabled = package.loaded.lazy ~= nil },
+            { icon = ' ', key = 'q', desc = 'Quit', action = ':qa' },
+          },
+        },
+        sections = {
+          -- Pane 1 (left): header + keys + recent files + projects
+          { section = 'header' },
+          { section = 'keys', gap = 1, padding = 1 },
+          { icon = ' ', title = 'Recent Files', section = 'recent_files', indent = 2, limit = 5, padding = 1 },
+          { icon = ' ', title = 'Projects', section = 'projects', indent = 2, limit = 4, padding = 1 },
+          { section = 'startup' },
+
+          -- Pane 2 (right): calendar → mail GTD → tasks → notes → git
+
+          -- 1. Today's meetings (kcal)
+          {
+            pane = 2,
+            icon = ' ',
+            title = "Today's Meetings",
+            section = 'terminal',
+            cmd = 'kcal eventsToday 2>/dev/null | python3 -c '
+              .. '"import json,sys; d=json.load(sys.stdin); '
+              .. "[print(e.get('sctime','')[11:16]+'-'+e.get('ectime','')[11:16]+'  '+e.get('title','?')) for e in d]\""
+              .. " 2>/dev/null || echo '  No meetings today'; sleep .1",
+            height = 8,
+            ttl = 60,
+            indent = 2,
+            padding = 1,
+            action = function() require('telescope').extensions.nvim_mail.calendar() end,
+            key = 'c',
+            desc = '[C]alendar',
+            enabled = function() return vim.fn.executable 'kcal' == 1 end,
+          },
+
+          -- 2. Mail GTD summary: counts + top 3 action subjects
+          {
+            pane = 2,
+            icon = ' ',
+            title = 'Mail GTD',
+            section = 'terminal',
+            cmd = 'printf "📥 Inbox:   %s\\n🔥 Action:  %s\\n⏳ Waiting: %s\\n📌 Defer:   %s\\n" '
+              .. '"$(notmuch count \'tag:inbox AND path:work/**\' 2>/dev/null)" '
+              .. '"$(notmuch count \'tag:action AND path:work/**\' 2>/dev/null)" '
+              .. '"$(notmuch count \'tag:waiting AND path:work/**\' 2>/dev/null)" '
+              .. '"$(notmuch count \'tag:defer AND path:work/**\' 2>/dev/null)" '
+              .. '&& echo "" '
+              .. "&& notmuch search --output=summary --limit=3 'tag:action AND path:work/**' 2>/dev/null "
+              .. "| sed 's/thread:[^ ]* *//; s/ (.*//; s/^/  /'; sleep .1",
+            height = 9,
+            ttl = 120,
+            indent = 2,
+            padding = 1,
+            action = function() require('telescope').extensions.nvim_mail.search() end,
+            key = 'M',
+            desc = '[M]ail search',
+            enabled = function() return vim.fn.executable 'notmuch' == 1 end,
+          },
+
+          -- 3. Taskwarrior: top 5 pending tasks
+          {
+            pane = 2,
+            icon = ' ',
+            title = 'Tasks',
+            section = 'terminal',
+            cmd = table.concat({
+              'task next limit:5',
+              'rc.verbose=nothing',
+              'rc.defaultwidth=55',
+              'rc.report.next.columns=id,project,description.truncated_count',
+              'rc.report.next.labels=ID,Proj,Desc',
+              '2>/dev/null',
+              "| grep -E '^ *[0-9]' | sed 's/  \\+/ /g; s/^ */  /'",
+              "|| echo '  No pending tasks'; sleep .1",
+            }, ' '),
+            height = 7,
+            ttl = 60,
+            indent = 2,
+            padding = 1,
+            action = ':!task next',
+            key = 'T',
+            desc = '[T]asks',
+            enabled = function() return vim.fn.executable 'task' == 1 end,
+          },
+
+          -- 4. Obsidian personal vault: 5 most recently modified notes
+          {
+            pane = 2,
+            icon = ' ',
+            title = 'Personal Notes',
+            section = 'terminal',
+            cmd = table.concat({
+              'obsidian vault=knowledgebase search query="*" limit=5 sort=modified 2>/dev/null',
+              '| xargs -I{} basename {} .md 2>/dev/null',
+              "| sed 's/^/  /'",
+              "|| find ~/knowledgebase -name '*.md'",
+              "  -not -path '*/.obsidian/*' -not -path '*/4_Archieve/*'",
+              '  | xargs ls -t 2>/dev/null | head -5',
+              '  | xargs -I{} basename {} .md',
+              "  | sed 's/^/  /'; sleep .1",
+            }, ' '),
+            height = 7,
+            ttl = 300,
+            indent = 2,
+            padding = 1,
+            action = function() vim.cmd 'Obsidian search' end,
+            key = 'N',
+            desc = 'Personal [N]otes',
+          },
+
+          -- 5. Obsidian work vault: 5 most recently modified notes
+          {
+            pane = 2,
+            icon = ' ',
+            title = 'Work Notes',
+            section = 'terminal',
+            cmd = table.concat({
+              'find ~/Library/CloudStorage/OneDrive-Ericsson/Documents/Radio_KB',
+              "  -name '*.md' -not -path '*/.obsidian/*'",
+              '  2>/dev/null | xargs ls -t 2>/dev/null | head -5',
+              '  | xargs -I{} basename {} .md',
+              "  | sed 's/^/  /'",
+              "|| echo '  No work notes found'; sleep .1",
+            }, ' '),
+            height = 7,
+            ttl = 300,
+            indent = 2,
+            padding = 1,
+            action = function()
+              require('telescope.builtin').find_files {
+                cwd = vim.fn.expand '~/Library/CloudStorage/OneDrive-Ericsson/Documents/Radio_KB',
+                prompt_title = 'Work Notes',
+              }
+            end,
+            key = 'w',
+            desc = '[W]ork Notes',
+          },
+
+        },
+      },
       notifier = {
         enabled = true,
         style = 'compact',
@@ -1576,9 +1747,9 @@ require('lazy').setup({
       },
       image = {
         enabled = true,
-        -- your image configuration comes here
-        -- or leave it empty to use the default settings
-        -- refer to the configuration section below
+        -- Detection fails inside tmux because kitty's XTVERSION reply doesn't
+        -- always survive the passthrough. Force-enable — we know we're in kitty.
+        force = true,
         doc = {
           inline = false,
           float = true,
@@ -1594,15 +1765,16 @@ require('lazy').setup({
         },
         resolve = function(path, src)
           -- Find the workspace root containing this file
-          local api = require('obsidian.api')
+          local api = require 'obsidian.api'
           local ws = api.find_workspace(path)
-          if ws then
-            return tostring(ws.root) .. '/3_Resource/assets/' .. src
-          end
+          if ws then return tostring(ws.root) .. '/3_Resource/assets/' .. src end
         end,
       },
       zen = {},
-      bigfile = {},
+      bigfile = {
+        size = 5 * 1024 * 1024, -- 1.5MB
+        line_length = 10000, -- average line length (useful for minified files)
+      },
     },
   },
   {
@@ -1613,7 +1785,8 @@ require('lazy').setup({
       -- VimTeX configuration goes here, e.g.
       vim.g.vimtex_view_method = 'general'
       vim.g.vimtex_view_general_viewer = 'sioyek'
-      vim.g.vimtex_view_general_options = '--inverse-search "/Users/ehoujin/.local/bin/sioyek-inverse %2 %1" --forward-search-file @tex --forward-search-line @line @pdf'
+      vim.g.vimtex_view_general_options =
+        '--inverse-search "/Users/ehoujin/.local/bin/sioyek-inverse %2 %1" --forward-search-file @tex --forward-search-line @line @pdf'
     end,
   },
   {
@@ -2058,7 +2231,17 @@ require('lazy').setup({
         },
         strategies = {
           chat = {
-            adapter = 'kiro',
+            -- adapter = 'kiro',
+            adapter = 'omlx',
+            roles = {
+              llm = function(adapter)
+                local m = adapter.schema and adapter.schema.model and adapter.schema.model.default or ''
+                -- Shorten mlx-community-- prefix and drop -Instruct-2512-4bit suffix noise
+                m = m:gsub('^mlx%-community%-%-', ''):gsub('%-Instruct.-$', '')
+                return (adapter.formatted_name or adapter.name) .. (m ~= '' and (' :: ' .. m) or '')
+              end,
+              user = 'me',
+            },
           },
           inline = { adapter = 'kiro' },
           agent = { adapter = 'kiro' },
@@ -2103,7 +2286,35 @@ require('lazy').setup({
             end,
           },
           http = {
+            omlx = function()
+              return require('codecompanion.adapters').extend('openai_compatible', {
+                name = 'omlx',
+                formatted_name = 'oMLX (local)',
+                env = {
+                  api_key = 'omlx-tutf5wbgbc9caelk', -- Standard for OMLX/Ollama
+                  url = 'http://127.0.0.1:8000',
+                },
+                schema = {
+                  model = {
+                    default = 'mlx-community--gemma-4-12B-it-4bit',
+                    choices = {
+                      'mlx-community--gemma-4-12B-it-4bit',
+                      'mlx-community--gemma-4-12B-it-8bit',
+                      'gemma-4-26b-a4b-it-4bit',
+                      'mlx-community--Ministral-3-14B-Instruct-2512-4bit',
+                      'Qwen3.6-27B-4bit',
+                    },
+                  },
+                  num_ctx = { default = 32768 },
+                },
+                opts = {
+                  system_prompt = 'You are an expert AI assistant. You have deep reasoning capabilities and are aware of the project context. You prioritize high-quality, maintainable code.',
+                },
+              })
+            end,
             llm = function()
+              --omlx
+
               --cclaude
               -- return require('codecompanion.adapters').extend('openai_compatible', {
               --   env = {
@@ -2151,92 +2362,6 @@ require('lazy').setup({
     build = 'npm install -g mcp-hub@latest', -- Installs `mcp-hub` node binary globally
     config = function() require('mcphub').setup() end,
   },
-  -- {
-  --   'yetone/avante.nvim',
-  --   event = 'VeryLazy',
-  --   lazy = false,
-  --   version = false, -- set this if you want to always pull the latest change
-  --   opts = {
-  --     provider = 'gemini-cli',
-  --     acp_providers = {
-  --       ['gemini-cli'] = {
-  --         command = 'gemini',
-  --         args = { '--experimental-acp' },
-  --         env = {
-  --           NODE_NO_WARNINGS = '1',
-  --           GEMINI_API_KEY = 'cmd:pass show ai/gemini',
-  --         },
-  --         auth_method = 'gemini-api-key',
-  --       },
-  --     },
-  --     providers = {
-  --       -- dual_boost = {
-  --       --   enabled = true,
-  --       --   first_provider = 'ollama',
-  --       --   second_provider = 'ELI',
-  --       --   prompt = 'Based on the two reference outputs below, generate a response that incorporates elements from both but reflects your own judgment and unique perspective. Do not provide any explanation, just give the response directly. Reference Output 1: {{provider1_output}}, Reference Output 2: {{provider2_output}}',
-  --       --   timeout = 60000, -- Timeout in milliseconds
-  --       -- },
-  --       -- add any opts here
-  --       ollama = {
-  --         endpoint = '127.0.0.1:11434',
-  --         model = 'hf.co/unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:UD-Q5_K_XL',
-  --         -- model = 'mistral',
-  --         -- model = 'opencoder',
-  --       },
-  --       -- @type AvanteProvider --/// ELI
-  --       -- ollama = {
-  --       --   endpoint = os.getenv 'ELI_API_URL',
-  --       --   api_key_name = 'ELI_API_KEY',
-  --       --   model = 'qwen2.5-7b',
-  --       --   -- model = 'mistral',
-  --       --   -- model = 'opencoder',
-  --       -- },
-  --
-  --       -- provider = 'cclaude', -- Recommend using Claude
-  --       -- auto_suggestions_provider = 'cclaude', -- Since auto-suggestions are a high-frequency operation and therefore expensive, it is recommended to specify an inexpensive provider or even a free provider: copilot
-  --       -- vendors = {
-  --       --   cclaude = {
-  --       --     __inherited_from = 'openai',
-  --       --     endpoint = 'mj.chatgptten.com/v1',
-  --       --     api_key_name = 'CLAUDE_API_KEY',
-  --       --     model = 'claude-3-5-sonnet-20241022',
-  --       --     temperature = 0,
-  --       --     max_tokens = 4096,
-  --       --   },
-  --       -- },
-  --     },
-  --   },
-  --   -- if you want to build from source then do `make BUILD_FROM_SOURCE=true`
-  --   build = 'make',
-  --   -- build = "powershell -ExecutionPolicy Bypass -File Build.ps1 -BuildFromSource false" -- for windows
-  --   dependencies = {
-  --     'stevearc/dressing.nvim',
-  --     'nvim-lua/plenary.nvim',
-  --     'MunifTanjim/nui.nvim',
-  --     --- The below dependencies are optional,
-  --     'hrsh7th/nvim-cmp', -- autocompletion for avante commands and mentions
-  --     'nvim-tree/nvim-web-devicons', -- or echasnovski/mini.icons
-  --     -- 'zbirenbaum/copilot.lua', -- for providers='copilot'
-  --     {
-  --       -- support for image pasting
-  --       'HakonHarnes/img-clip.nvim',
-  --       event = 'VeryLazy',
-  --       opts = {
-  --         -- recommended settings
-  --         default = {
-  --           embed_image_as_base64 = false,
-  --           prompt_for_file_name = false,
-  --           drag_and_drop = {
-  --             insert_mode = true,
-  --           },
-  --           -- required for Windows users
-  --           -- use_absolute_path = true,
-  --         },
-  --       },
-  --     },
-  --   },
-  -- },
   -- using lazy.nvim
   {
     'akinsho/bufferline.nvim',
@@ -2251,6 +2376,51 @@ require('lazy').setup({
     -- config = function()
     --   require('bufferline').setup {}
     -- end,
+  },
+  -- Fast File Finder
+  {
+    'dmtrKovalenko/fff.nvim',
+    build = function()
+      -- downloads a prebuilt binary or falls back to cargo build
+      require('fff.download').download_or_build_binary()
+    end,
+    -- for nixos:
+    -- build = "nix run .#release",
+    opts = {
+      base_path = vim.fn.expand '~/.local/share/fff-roots/search',
+      follow_symlinks = true,
+      debug = {
+        enabled = true,
+        show_scores = true,
+      },
+    },
+    lazy = false, -- the plugin lazy-initialises itself
+    keys = {
+      {
+        'ff',
+        function()
+          local fff = require 'fff'
+          -- prefer git root or .obsidian vault root, else cwd; guard against home/root
+          local root = vim.fn.systemlist('git -C ' .. vim.fn.shellescape(vim.fn.getcwd()) .. ' rev-parse --show-toplevel')[1]
+          if vim.v.shell_error ~= 0 then root = nil end
+          if not root then
+            -- check for obsidian vault (.obsidian dir)
+            local vault = vim.fn.finddir('.obsidian', vim.fn.getcwd() .. ';')
+            if vault ~= '' then root = vim.fn.fnamemodify(vault, ':h') end
+          end
+          local home = vim.fn.expand '~'
+          if not root or root == home or root == '/' then root = vim.fn.getcwd() end
+          if root == home or root == '/' then root = home .. '/codebase' end
+          fff.find_files { cwd = root }
+        end,
+        desc = 'FFFind files (project)',
+      },
+      { 'FF', function() require('fff').find_files { cwd = vim.fn.expand '~/.local/share/fff-roots/search' } end, desc = 'FFFind files (global)' },
+      { 'fg', function() require('fff').live_grep() end, desc = 'LiFFFe grep' },
+      { 'FG', function() require('fff').live_grep { cwd = vim.fn.expand '~/.local/share/fff-roots/search' } end, desc = 'Live grep (global)' },
+      { 'fz', function() require('fff').live_grep { grep = { modes = { 'fuzzy', 'plain' } } } end, desc = 'Live fffuzy grep' },
+      { 'fc', function() require('fff').live_grep { query = vim.fn.expand '<cword>' } end, desc = 'Search current word' },
+    },
   },
   -- Better helpview for nvim
   {
@@ -2296,18 +2466,14 @@ require('lazy').setup({
 })
 
 -- Kiro quick term
-local Terminal = require('toggleterm.terminal').Terminal
-local kiro = Terminal:new {
-  cmd = 'q',
-  name = 'Kiro',
-  count = 5,
-  direction = 'float',
-  float_opts = {
-    border = 'double',
-  },
-}
-
-function _kiro_toggle() kiro:toggle() end
+local kiro
+function _kiro_toggle()
+  if not kiro then
+    local Terminal = require('toggleterm.terminal').Terminal
+    kiro = Terminal:new { cmd = 'q', name = 'Kiro', count = 5, direction = 'float', float_opts = { border = 'double' } }
+  end
+  kiro:toggle()
+end
 
 -- vim: ts=2 sts=2 sw=2 et
 --
