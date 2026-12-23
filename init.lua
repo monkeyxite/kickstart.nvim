@@ -46,6 +46,36 @@ vim.o.breakindent = true
 -- Save undo history
 vim.o.undofile = true
 vim.o.swapfile = false
+-- TeX buffers get a swap file: termleaf finds this nvim through it (inverse search and follow).
+-- termleaf only looks in $XDG_STATE_HOME/nvim/swap, but NVIM_APPNAME=nvim/kickstart makes nvim write
+-- to .../nvim/kickstart/swap, so point 'directory' at the path termleaf checks. 'directory' is
+-- global, but swapfile is off everywhere except these buffers, so no other file gets a swap file.
+vim.api.nvim_create_autocmd('FileType', {
+  pattern = { 'tex', 'latex', 'plaintex' },
+  callback = function()
+    local dir = (vim.env.XDG_STATE_HOME or (vim.env.HOME .. '/.local/state')) .. '/nvim/swap'
+    vim.fn.mkdir(dir, 'p')
+    vim.o.directory = dir .. '//'
+    vim.opt_local.swapfile = true
+
+    -- termleaf also needs nvim's RPC socket, which it looks for as $TMPDIR/nvim.$USER/<dir>/nvim.<pid>.0.
+    -- nvim names its own socket nvim-kickstart.<pid>.0 under NVIM_APPNAME=nvim/kickstart, and creates
+    -- none at all when started with --listen (the zsh `nvim` wrapper does, for nvr). Add one with the
+    -- name termleaf expects; the existing address keeps working.
+    if vim.g.termleaf_socket == nil then
+      local tmp = (vim.env.TMPDIR or '/tmp'):gsub('/+$', '')
+      local base = tmp .. '/nvim.' .. (vim.env.USER or 'user') .. '/termleaf'
+      vim.fn.mkdir(base, 'p', tonumber('700', 8))
+      local addr = base .. '/nvim.' .. vim.fn.getpid() .. '.0'
+      vim.g.termleaf_socket = pcall(vim.fn.serverstart, addr) and addr or false
+    end
+  end,
+})
+vim.api.nvim_create_autocmd('VimLeavePre', {
+  callback = function()
+    if type(vim.g.termleaf_socket) == 'string' then pcall(vim.fn.serverstop, vim.g.termleaf_socket) end
+  end,
+})
 
 -- Case-insensitive searching UNLESS \C or one or more capital letters in the search term
 vim.o.ignorecase = true
@@ -1788,9 +1818,15 @@ require('lazy').setup({
     init = function()
       -- VimTeX configuration goes here, e.g.
       vim.g.vimtex_view_method = 'general'
-      vim.g.vimtex_view_general_viewer = 'sioyek'
-      vim.g.vimtex_view_general_options =
-        '--inverse-search "/Users/ehoujin/.local/bin/sioyek-inverse %2 %1" --forward-search-file @tex --forward-search-line @line @pdf'
+      vim.g.vimtex_view_general_viewer = 'termleaf-view'
+      vim.g.vimtex_view_general_options = '@pdf'
+      vim.g.vimtex_view_forward_search_on_start = 0
+      -- Where the viewer goes (read by scripts/termleaf-view through the environment):
+      --   termleaf_view_edge: 'right' (default, side by side) | 'left' | 'bottom' / 'top' (stacked rows)
+      --   termleaf_view_size: '50%' (default) or a number of columns/rows, e.g. '80'
+      -- Override in your config before this block, e.g.  vim.g.termleaf_view_edge = 'bottom'
+      vim.env.TERMLEAF_VIEW_EDGE = vim.g.termleaf_view_edge or 'right'
+      vim.env.TERMLEAF_VIEW_SIZE = vim.g.termleaf_view_size or '50%'
     end,
   },
   {
@@ -1837,6 +1873,10 @@ require('lazy').setup({
       -- Specify how to handle attachments.
       attachments = {
         -- The default folder to place images in via `:ObsidianPasteImg`.
+      -- Viewer: termleaf docked beside this kitty window (scripts/termleaf-view, linked to
+      -- ~/.local/bin; kitty `window-dock`, works in any tab layout). termleaf reloads the PDF by itself and follows nvim's cursor (forward search);
+      -- `e` / Alt+click in termleaf opens the source line here (inverse search), via nvim's swap file.
+      -- Needs kitty remote control (kitty.conf: allow_remote_control, listen_on). Outside kitty it errors.
         -- If this is a relative path it will be interpreted as relative to the vault root.
         -- You can always override this per image by passing a full path to the command instead of just a filename.
         -- not need with snacks.image
