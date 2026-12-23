@@ -1817,6 +1817,10 @@ require('lazy').setup({
     -- tag = "v2.15", -- uncomment to pin to a specific release
     init = function()
       -- VimTeX configuration goes here, e.g.
+      -- Viewer: termleaf docked beside this kitty window (scripts/termleaf-view, linked to
+      -- ~/.local/bin; kitty `window-dock`, works in any tab layout). termleaf reloads the PDF by itself and follows nvim's cursor (forward search);
+      -- `e` / Alt+click in termleaf opens the source line here (inverse search), via nvim's swap file.
+      -- Needs kitty remote control (kitty.conf: allow_remote_control, listen_on). Outside kitty it errors.
       vim.g.vimtex_view_method = 'general'
       vim.g.vimtex_view_general_viewer = 'termleaf-view'
       vim.g.vimtex_view_general_options = '@pdf'
@@ -1867,10 +1871,6 @@ require('lazy').setup({
       },
       checkbox = {
         enabled = true,
-      -- Viewer: termleaf docked beside this kitty window (scripts/termleaf-view, linked to
-      -- ~/.local/bin; kitty `window-dock`, works in any tab layout). termleaf reloads the PDF by itself and follows nvim's cursor (forward search);
-      -- `e` / Alt+click in termleaf opens the source line here (inverse search), via nvim's swap file.
-      -- Needs kitty remote control (kitty.conf: allow_remote_control, listen_on). Outside kitty it errors.
         create_new = false,
         order = { ' ', '/', 'x', '!', '?' },
       },
