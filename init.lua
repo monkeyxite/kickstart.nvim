@@ -1867,16 +1867,16 @@ require('lazy').setup({
       },
       checkbox = {
         enabled = true,
+      -- Viewer: termleaf docked beside this kitty window (scripts/termleaf-view, linked to
+      -- ~/.local/bin; kitty `window-dock`, works in any tab layout). termleaf reloads the PDF by itself and follows nvim's cursor (forward search);
+      -- `e` / Alt+click in termleaf opens the source line here (inverse search), via nvim's swap file.
+      -- Needs kitty remote control (kitty.conf: allow_remote_control, listen_on). Outside kitty it errors.
         create_new = false,
         order = { ' ', '/', 'x', '!', '?' },
       },
       -- Specify how to handle attachments.
       attachments = {
         -- The default folder to place images in via `:ObsidianPasteImg`.
-      -- Viewer: termleaf docked beside this kitty window (scripts/termleaf-view, linked to
-      -- ~/.local/bin; kitty `window-dock`, works in any tab layout). termleaf reloads the PDF by itself and follows nvim's cursor (forward search);
-      -- `e` / Alt+click in termleaf opens the source line here (inverse search), via nvim's swap file.
-      -- Needs kitty remote control (kitty.conf: allow_remote_control, listen_on). Outside kitty it errors.
         -- If this is a relative path it will be interpreted as relative to the vault root.
         -- You can always override this per image by passing a full path to the command instead of just a filename.
         -- not need with snacks.image
