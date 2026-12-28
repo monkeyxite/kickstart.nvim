@@ -1340,10 +1340,11 @@ require('lazy').setup({
     -- `main` branch (see lazy-lock.json): a rewrite that does NOT read opts such as ensure_installed,
     -- auto_install, highlight or indent. It only installs parsers when asked and only highlights when
     -- vim.treesitter.start() is called, so both are done below (same approach as upstream kickstart).
-    pin = true, -- the lockfile decides the version; update on purpose with :Lazy update nvim-treesitter
+    branch = 'main', -- lazy-lock.json is per machine (gitignored); name the branch so every machine gets the rewrite
     lazy = false, -- the main branch does not support lazy-loading
     dependencies = {
-      'nvim-treesitter/nvim-treesitter-textobjects',
+      -- textobjects' master branch needs the old nvim-treesitter.configs module, so it follows main too
+      { 'nvim-treesitter/nvim-treesitter-textobjects', branch = 'main' },
     },
     build = ':TSUpdate',
     config = function()
