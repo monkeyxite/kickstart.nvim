@@ -197,7 +197,52 @@ vim.keymap.set({ 'n', 'i' }, '<M-i>', '<esc>o```{python}<cr>```<esc>O', { desc =
 -- IPython Term
 vim.keymap.set({ 'n' }, '<leader>ci', ':split term://ipython<cr>', { desc = '[i]Python terminal' })
 -- Quarto/Markdown preview
-vim.keymap.set('n', '<leader>np', ':QuartoPreview<CR>', { desc = '[P]review Quarto' })
+vim.keymap.set('n', '<leader>np', function()
+  -- If in a quarto project (default type), preview the file directly;
+  -- otherwise fall back to :QuartoPreview (project-level)
+  local file = vim.fn.expand '%:p'
+  -- Walk up to find _quarto.yml
+  local dir = vim.fn.fnamemodify(file, ':h')
+  local root = nil
+  while dir ~= '/' do
+    if vim.fn.filereadable(dir .. '/_quarto.yml') == 1 then
+      root = dir
+      break
+    end
+    dir = vim.fn.fnamemodify(dir, ':h')
+  end
+  if root then
+    local has_index = vim.fn.filereadable(root .. '/index.qmd') == 1
+      or vim.fn.filereadable(root .. '/index.md') == 1
+      or vim.fn.filereadable(root .. '/index.ipynb') == 1
+    if has_index then
+      vim.cmd 'QuartoPreview'
+      return
+    end
+  end
+  -- No index → preview current file directly.
+  -- IMPORTANT: don't lcd into filedir and pass a bare filename — if any
+  -- ancestor directory above filedir has its own project marker (.git,
+  -- _quarto.yml, .Rproj, etc.), `quarto preview` auto-detects THAT as the
+  -- root independently of this function's own _quarto.yml walk-up above,
+  -- and then serves from a different base than the URL it prints assumes.
+  -- Symptom: printed URL contains a stray "/../" segment and every
+  -- request 404s. Passing the file by absolute path keeps quarto's own
+  -- root-detection as the single source of truth for what it serves.
+  --
+  -- KNOWN LIMITATION (quarto 1.10.18): if `root` is set (a _quarto.yml
+  -- sits next to/above this file) and that project declares a non-default
+  -- output-dir, AND this file is not in the project's `render:` list,
+  -- quarto's preview server prints a browse URL computed against
+  -- output-dir while actually serving from the project root — producing
+  -- the same "/../" 404. This is NOT fixable via --output, --output-dir,
+  -- or -M output-dir on preview/render (all verified to still emit the
+  -- broken URL) — the server does still work correctly, just at the URL
+  -- with "/../" stripped. Real fix is adding the file to the project's
+  -- `render:` list in its _quarto.yml.
+  local filename = file
+  vim.cmd('tabnew | terminal quarto preview ' .. vim.fn.shellescape(filename))
+end, { desc = '[P]review Quarto' })
 vim.keymap.set('n', '<leader>nr', ':QuartoRender<CR>', { desc = '[R]ender Quarto' })
 vim.keymap.set('n', '<leader>nm', ':MarkdownPreview<CR>', { desc = '[M]arkdown preview' })
 -- Obsidian
@@ -227,11 +272,12 @@ vim.keymap.set('n', '<leader>aq', ':lua _kiro_toggle()<CR>', { desc = 'Kiro [Q]'
 
 -- Highlight when yanking (copying) text
 --  Try it with `yap` in normal mode
---  See `:help vim.hl.on_yank()`
+--  See `:help vim.hl.hl_op()` (nvim >= 0.13; `vim.hl.on_yank()` is deprecated there)
+local highlight_yank = vim.fn.has 'nvim-0.13' == 1 and vim.hl.hl_op or vim.hl.on_yank
 vim.api.nvim_create_autocmd('TextYankPost', {
   desc = 'Highlight when yanking (copying) text',
   group = vim.api.nvim_create_augroup('kickstart-highlight-yank', { clear = true }),
-  callback = function() vim.hl.on_yank() end,
+  callback = function() highlight_yank() end,
 })
 --clean linenum
 vim.api.nvim_create_autocmd('TermOpen', {
@@ -1496,7 +1542,11 @@ require('lazy').setup({
     'iamcco/markdown-preview.nvim',
     ft = { 'markdown', 'quarto' },
     cmd = { 'MarkdownPreviewToggle', 'MarkdownPreview', 'MarkdownPreviewStop' },
-    build = function() vim.fn['mkdp#util#install']() end,
+    -- Shell build, not `vim.fn['mkdp#util#install']()`: lazy runs build before this
+    -- ft/cmd-lazy plugin is on the runtimepath, so the vimscript function is undefined
+    -- (E117 Unknown function). rpc.vim falls back to `node app/index.js` when there is
+    -- no prebuilt binary, so installing the node deps is all the plugin needs.
+    build = 'cd app && yarn install',
     config = function()
       vim.g.mkdp_auto_start = 1
       vim.g.mkdp_filetypes = { 'markdown', 'quarto' }
@@ -2260,19 +2310,6 @@ require('lazy').setup({
         rocks = {
           enabled = false,
         },
-        extensions = {
-          mcphub = {
-            callback = 'mcphub.extensions.codecompanion',
-            opts = {
-              make_tools = true,
-              show_server_tools_in_chat = true,
-              add_mcp_prefix_to_tool_names = false,
-              show_result_in_chat = true,
-              make_vars = false,
-              make_slash_commands = true,
-            },
-          },
-        },
         strategies = {
           chat = {
             -- adapter = 'kiro',
@@ -2395,16 +2432,6 @@ require('lazy').setup({
         },
       }
     end,
-  },
-  {
-    'ravitemer/mcphub.nvim',
-    cmd = { 'MCPHub' },
-    event = 'VeryLazy',
-    dependencies = {
-      'nvim-lua/plenary.nvim',
-    },
-    build = 'npm install -g mcp-hub@latest', -- Installs `mcp-hub` node binary globally
-    config = function() require('mcphub').setup() end,
   },
   -- using lazy.nvim
   {
@@ -2532,6 +2559,6 @@ end
 -- vim: ts=2 sts=2 sw=2 et
 --
 --  Yank paths
-vim.keymap.set('n', '<leader>yp', function() vim.fn.setreg('+', vim.fn.expand '%:p:.') end, { desc = 'File [P]ath' })
-vim.keymap.set('n', '<leader>yd', function() vim.fn.setreg('+', vim.fn.expand '%:h') end, { desc = '[D]irectory' })
-vim.keymap.set('n', '<leader>yf', function() vim.fn.setreg('+', vim.fn.expand '%:t:r') end, { desc = '[F]ile name' })
+vim.keymap.set('n', '<leader>yp', function() vim.fn.setreg('+', vim.fn.expand '%:p') end, { desc = 'File [P]ath' })
+vim.keymap.set('n', '<leader>yd', function() vim.fn.setreg('+', vim.fn.expand '%:p:h') end, { desc = '[D]irectory' })
+vim.keymap.set('n', '<leader>yf', function() vim.fn.setreg('+', vim.fn.expand '%:t') end, { desc = '[F]ile name' })
